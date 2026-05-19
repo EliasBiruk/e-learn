@@ -1,0 +1,437 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum TeamRole {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum ProjectStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum DeploymentStatus {
+  PENDING
+  BUILDING
+  DEPLOYED
+  FAILED
+  ROLLED_BACK
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+  PAUSED
+}
+
+enum PlanTier {
+  FREE
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum NotificationType {
+  SYSTEM
+  TEAM_INVITE
+  DEPLOYMENT
+  BILLING
+  COMMENT
+  MENTION
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String    @map("password_hash")
+  firstName         String?   @map("first_name")
+  lastName          String?   @map("last_name")
+  avatarUrl         String?   @map("avatar_url")
+  role              Role      @default(USER)
+  emailVerified     Boolean   @default(false) @map("email_verified")
+  emailVerifyToken  String?   @map("email_verify_token")
+  resetPasswordToken String?  @map("reset_password_token")
+  resetPasswordExpires DateTime? @map("reset_password_expires")
+  isActive          Boolean   @default(true) @map("is_active")
+  lastLoginAt       DateTime? @map("last_login_at")
+  deletedAt         DateTime? @map("deleted_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  sessions          Session[]
+  projects          Project[]
+  teamMembers       TeamMember[]
+  ownedTeams        Team[]          @relation("TeamOwner")
+  subscription      Subscription?
+  aiGenerations     AiGeneration[]
+  comments          Comment[]
+  activities        Activity[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+
+  @@index([email])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  refreshToken String   @map("refresh_token")
+  userAgent    String?  @map("user_agent")
+  ipAddress    String?  @map("ip_address")
+  expiresAt    DateTime @map("expires_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([refreshToken])
+  @@map("sessions")
+}
+
+model Team {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  description String?
+  logoUrl     String?   @map("logo_url")
+  ownerId     String    @map("owner_id")
+  deletedAt   DateTime? @map("deleted_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  owner       User         @relation("TeamOwner", fields: [ownerId], references: [id])
+  members     TeamMember[]
+  projects    Project[]
+
+  @@index([slug])
+  @@index([ownerId])
+  @@map("teams")
+}
+
+model TeamMember {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  teamId    String   @map("team_id")
+  role      TeamRole @default(VIEWER)
+  invitedBy String?  @map("invited_by")
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, teamId])
+  @@index([teamId])
+  @@map("team_members")
+}
+
+model Project {
+  id              String        @id @default(cuid())
+  name            String
+  slug            String
+  description     String?
+  status          ProjectStatus @default(DRAFT)
+  thumbnailUrl    String?       @map("thumbnail_url")
+  customDomain    String?       @map("custom_domain")
+  subdomain       String?       @unique
+  settings        Json?         @default("{}")
+  userId          String        @map("user_id")
+  teamId          String?       @map("team_id")
+  currentVersion  Int           @default(1) @map("current_version")
+  deletedAt       DateTime?     @map("deleted_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  user            User           @relation(fields: [userId], references: [id])
+  team            Team?          @relation(fields: [teamId], references: [id])
+  deployments     Deployment[]
+  aiGenerations   AiGeneration[]
+  versions        ProjectVersion[]
+  pages           Page[]
+  assets          Asset[]
+  comments        Comment[]
+  activities      Activity[]
+  envVars         EnvVar[]
+
+  @@unique([slug, userId])
+  @@index([userId])
+  @@index([teamId])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("projects")
+}
+
+model ProjectVersion {
+  id          String   @id @default(cuid())
+  projectId   String   @map("project_id")
+  version     Int
+  snapshot    Json
+  changelog   String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@index([projectId])
+  @@map("project_versions")
+}
+
+model Page {
+  id          String   @id @default(cuid())
+  projectId   String   @map("project_id")
+  title       String
+  slug        String
+  content     Json     @default("{}")
+  meta        Json?    @default("{}")
+  sortOrder   Int      @default(0) @map("sort_order")
+  isHomePage  Boolean  @default(false) @map("is_home_page")
+  deletedAt   DateTime? @map("deleted_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, slug])
+  @@index([projectId])
+  @@map("pages")
+}
+
+model Asset {
+  id          String   @id @default(cuid())
+  projectId   String   @map("project_id")
+  fileName    String   @map("file_name")
+  fileUrl     String   @map("file_url")
+  fileSize    Int      @map("file_size")
+  mimeType    String   @map("mime_type")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("assets")
+}
+
+model EnvVar {
+  id          String   @id @default(cuid())
+  projectId   String   @map("project_id")
+  key         String
+  value       String
+  isSecret    Boolean  @default(false) @map("is_secret")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, key])
+  @@map("env_vars")
+}
+
+model Deployment {
+  id          String           @id @default(cuid())
+  projectId   String           @map("project_id")
+  status      DeploymentStatus @default(PENDING)
+  version     Int
+  url         String?
+  buildLog    String?          @map("build_log")
+  duration    Int?
+  error       String?
+  deployedAt  DateTime?        @map("deployed_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([status])
+  @@map("deployments")
+}
+
+model AiGeneration {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  projectId     String?  @map("project_id")
+  prompt        String
+  response      String?
+  promptVersion String   @default("1.0") @map("prompt_version")
+  model         String   @default("gpt-4o")
+  tokensUsed    Int      @default(0) @map("tokens_used")
+  promptTokens  Int      @default(0) @map("prompt_tokens")
+  completionTokens Int   @default(0) @map("completion_tokens")
+  durationMs    Int?     @map("duration_ms")
+  status        String   @default("completed")
+  error         String?
+  metadata      Json?    @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user    User     @relation(fields: [userId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id])
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([createdAt])
+  @@map("ai_generations")
+}
+
+model Prompt {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  version     String   @default("1.0")
+  template    String
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([name, version])
+  @@map("prompts")
+}
+
+model Subscription {
+  id                  String             @id @default(cuid())
+  userId              String             @unique @map("user_id")
+  stripeCustomerId    String?            @unique @map("stripe_customer_id")
+  stripeSubscriptionId String?           @unique @map("stripe_subscription_id")
+  plan                PlanTier           @default(FREE)
+  status              SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart  DateTime?          @map("current_period_start")
+  currentPeriodEnd    DateTime?          @map("current_period_end")
+  cancelAtPeriodEnd   Boolean            @default(false) @map("cancel_at_period_end")
+  tokenUsage          Int                @default(0) @map("token_usage")
+  tokenLimit          Int                @default(10000) @map("token_limit")
+  projectCount        Int                @default(0) @map("project_count")
+  projectLimit        Int                @default(3) @map("project_limit")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@index([stripeCustomerId])
+  @@map("subscriptions")
+}
+
+model Invoice {
+  id              String   @id @default(cuid())
+  subscriptionId  String   @map("subscription_id")
+  stripeInvoiceId String?  @unique @map("stripe_invoice_id")
+  amount          Int
+  currency        String   @default("usd")
+  status          String
+  pdfUrl          String?  @map("pdf_url")
+  paidAt          DateTime? @map("paid_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@map("invoices")
+}
+
+model Comment {
+  id        String    @id @default(cuid())
+  content   String
+  userId    String    @map("user_id")
+  projectId String    @map("project_id")
+  parentId  String?   @map("parent_id")
+  resolved  Boolean   @default(false)
+  deletedAt DateTime? @map("deleted_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  user    User      @relation(fields: [userId], references: [id])
+  project Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies Comment[] @relation("CommentReplies")
+
+  @@index([projectId])
+  @@index([userId])
+  @@map("comments")
+}
+
+model Activity {
+  id          String   @id @default(cuid())
+  type        String
+  description String
+  metadata    Json?    @default("{}")
+  userId      String   @map("user_id")
+  projectId   String?  @map("project_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user    User     @relation(fields: [userId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([createdAt])
+  @@map("activities")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  metadata  Json?            @default("{}")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?  @map("user_id")
+  action      String
+  entity      String
+  entityId    String?  @map("entity_id")
+  oldValue    Json?    @map("old_value")
+  newValue    Json?    @map("new_value")
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model FeatureFlag {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String?
+  enabled     Boolean  @default(false)
+  metadata    Json?    @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([key])
+  @@map("feature_flags")
+}
